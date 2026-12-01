@@ -83,8 +83,11 @@ func regionBounds(in image: CGImage, region: WaterRegion) -> (crop: CGRect, full
 }
 
 func formatTileGrid(crop: CGRect, maxTile: CGFloat, overlap: CGFloat, imageBounds: CGRect) -> [CGRect] {
-    let cols = max(1, Int(ceil(crop.width / maxTile)))
-    let rows = max(1, Int(ceil(crop.height / maxTile)))
+    // The padded tile — the crop the model actually sees — is capped at maxTile,
+    // so the bare cell stride is smaller than the cap. Mirrors YOLODetector.tiles.
+    let stride = maxTile / max(1, 1 + 2 * overlap)
+    let cols = max(1, Int(ceil(crop.width / stride)))
+    let rows = max(1, Int(ceil(crop.height / stride)))
     let stepX = crop.width / CGFloat(cols)
     let stepY = crop.height / CGFloat(rows)
     let padX = stepX * overlap
@@ -128,14 +131,16 @@ func analyzeSpot(_ spot: Spot) async {
                                        imageBounds: CGRect(x: 0, y: 0,
                                                            width: CGFloat(image.width),
                                                            height: CGFloat(image.height)))
-            print("Tile grid: \(tiles.count) tiles (max 640px)")
+            print("Tile grid: \(tiles.count) tiles, each ≤ 640px including the 0.2 overlap padding")
+            print("   (cell stride \(Int(640 / (1 + 2 * 0.2)))px + \(Int((640 / (1 + 2 * 0.2)) * 0.2))px pad on each side)")
 
             // Suggest adjustments based on crop size
             if crop.width > 1200 || crop.height > 800 {
                 print("\n💡 Tuning suggestions:")
-                print("   - Large crop detected (\(Int(crop.width))x\(Int(crop.height)))")
-                print("   - Consider narrowing region to focus on lineup")
-                print("   - Current tiles will be small, distant surfers may be missed")
+                print("   - Large crop detected (\(Int(crop.width))x\(Int(crop.height))) → \(tiles.count) tiles")
+                print("   - Every tile is letterboxed into the 640px model input, so")
+                print("     narrowing the region onto the lineup keeps people closer")
+                print("     to native scale instead of shrinking them out of reach")
             }
             if crop.height < 200 {
                 print("\n💡 Tuning suggestions:")

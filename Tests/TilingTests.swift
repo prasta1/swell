@@ -53,11 +53,39 @@ final class TilingTests: XCTestCase {
     }
 
     func testWideRegionGridCount() {
-        // 2000×700, maxTile 640 → cols ceil(2000/640)=4, rows ceil(700/640)=2 → 8.
+        // 2000×700, maxTile 640 with 0.2 overlap → the padded tile is capped at
+        // 640, so the cell stride is 640/1.4 ≈ 457: cols ceil(2000/457)=5,
+        // rows ceil(700/457)=2 → 10.
         let tiles = YOLODetector.tiles(in: CGRect(x: 0, y: 0, width: 2000, height: 700),
                                        maxTile: 640, overlap: 0.2,
                                        imageBounds: CGRect(x: 0, y: 0, width: 2000, height: 2000))
-        XCTAssertEqual(tiles.count, 8)
+        XCTAssertEqual(tiles.count, 10)
+    }
+
+    /// The padded tile is what gets letterboxed into the model input; a tile
+    /// wider than that cap minifies its content and shrinks distant surfers past
+    /// what the detector can find, so `maxTile` bounds the padded dimension.
+    func testPaddedTileNeverExceedsMaxTile() {
+        let tiles = YOLODetector.tiles(in: CGRect(x: 0, y: 0, width: 2203, height: 819),
+                                       maxTile: 640, overlap: 0.2,
+                                       imageBounds: CGRect(x: 0, y: 0, width: 2448, height: 2048))
+        XCTAssertFalse(tiles.isEmpty)
+        for tile in tiles {
+            XCTAssertLessThanOrEqual(tile.width, 640.001, "tile \(tile) overflows the model input")
+            XCTAssertLessThanOrEqual(tile.height, 640.001, "tile \(tile) overflows the model input")
+        }
+    }
+
+    func testHigherOverlapShrinksTheStride() {
+        let region = CGRect(x: 0, y: 0, width: 2000, height: 700)
+        let bounds = CGRect(x: 0, y: 0, width: 2000, height: 2000)
+        let wideOverlap = YOLODetector.tiles(in: region, maxTile: 640, overlap: 0.3, imageBounds: bounds)
+        let narrowOverlap = YOLODetector.tiles(in: region, maxTile: 640, overlap: 0.2, imageBounds: bounds)
+        XCTAssertGreaterThanOrEqual(wideOverlap.count, narrowOverlap.count)
+        for tile in wideOverlap {
+            XCTAssertLessThanOrEqual(tile.width, 640.001)
+            XCTAssertLessThanOrEqual(tile.height, 640.001)
+        }
     }
 
     func testTilesAreClampedToImage() {
@@ -72,11 +100,16 @@ final class TilingTests: XCTestCase {
     }
 
     func testAdjacentTilesOverlap() {
-        // 1000×400 → cols 2, rows 1 → two tiles that overlap horizontally.
+        // 1000×400 → cols ceil(1000/457)=3, rows 1 → three tiles in one row, each
+        // neighbour pair overlapping so a surfer on a seam appears whole in at
+        // least one tile.
         let tiles = YOLODetector.tiles(in: CGRect(x: 0, y: 0, width: 1000, height: 400),
                                        maxTile: 640, overlap: 0.2,
                                        imageBounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        XCTAssertEqual(tiles.count, 2)
-        XCTAssertGreaterThan(tiles[0].maxX, tiles[1].minX)
+        XCTAssertEqual(tiles.count, 3)
+        for index in 0..<(tiles.count - 1) {
+            XCTAssertGreaterThan(tiles[index].maxX, tiles[index + 1].minX,
+                                 "tiles \(index) and \(index + 1) do not overlap")
+        }
     }
 }
