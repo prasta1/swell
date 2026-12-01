@@ -21,6 +21,8 @@ targets:
       - path: Sources
       - path: Resources/spots.json
         buildPhase: resources
+      - path: Resources/bondi-lineup.jpg
+        buildPhase: resources
       - path: Resources/SurferYOLO.mlpackage
         buildPhase: sources
       - path: Resources/Assets.xcassets

@@ -10,7 +10,8 @@ A macOS menubar app that monitors surf conditions and crowd counts at Santa Cruz
 
 Swell lives in your menubar and gives you a quick read on whether it's worth paddling out:
 
-- **Crowd count** — downloads frames from live surf cams and runs a YOLO11n CoreML model to count surfers in the water region via tiled inference. The detector is the stock COCO-pretrained model — surfers are counted as the COCO `person` class inside a per-spot water region, not by a model trained on surf footage
+- **Crowd count** — downloads frames from live surf cams and runs a YOLO26n CoreML model to count surfers in the water region via tiled inference. The detector is the stock COCO-pretrained model — surfers are counted as the COCO `person` class inside a per-spot water region, not by a model trained on surf footage. Non-person classes a cam frame is full of (birds, boats) are dropped by the class filter
+- **Detector self-test** — a bundled reference frame of a packed lineup (`Resources/bondi-lineup.jpg`), run through the same detector in the cam viewer, so "is the model finding people at all?" is answerable without a cam. Needed because a `count=0` on these cams is usually correct, not a failure: every lineup person they show is 6–17 px tall and the model's floor is ~22 px
 - **Swell** — wave height (ft) and period (s) from the NDBC 46042 buoy off Monterey
 - **Tide** — current tide height and direction from NOAA CO-OPS
 - **Wind** — speed and offshore/onshore classification from NWS
@@ -25,12 +26,12 @@ Swell lives in your menubar and gives you a quick read on whether it's worth pad
 | Layer | Technology |
 |---|---|
 | UI | SwiftUI `MenuBarExtra` |
-| Computer Vision | Ultralytics YOLO11n (stock COCO) via CoreML (`SurferYOLO.mlpackage`) |
+| Computer Vision | Ultralytics YOLO26n (stock COCO) via CoreML (`SurferYOLO.mlpackage`), exported with the NMS-free one-to-one head |
 | Surf data | NDBC buoy · NOAA CO-OPS · NWS hourly |
 | Video | HLS stream · snapshot · YouTube Live (public thumbnail endpoint) |
 | Storage | GRDB (SQLite) |
-| Language | Swift 6 |
-| Platform | macOS 15+ |
+| Language | Swift 5.9 mode |
+| Platform | macOS 14+ |
 
 ## Project layout
 
@@ -46,7 +47,8 @@ Sources/
   UI/             — MenuContentView, MenuViewModel, ConditionsStrip, SpotRow, CamViewerView
 Resources/
   spots.json            — Spot definitions (name, cam URL, water region)
-  SurferYOLO.mlpackage  — Trained CoreML model
+  SurferYOLO.mlpackage  — YOLO26n CoreML export (FP16, NMS-free head)
+  bondi-lineup.jpg      — Detector self-test reference frame (CC BY 2.0, see License)
 ```
 
 ## Building
@@ -92,8 +94,17 @@ All data sources are free and public:
 
 Swell is licensed under the [GNU Affero General Public License v3.0](LICENSE).
 
-It bundles `Resources/SurferYOLO.mlpackage`, an unmodified export of
-[Ultralytics](https://ultralytics.com) YOLO11n (COCO-pretrained), which is itself
+It bundles `Resources/SurferYOLO.mlpackage`, an FP16 Core ML export of
+[Ultralytics](https://ultralytics.com) YOLO26n (COCO-pretrained), which is itself
 AGPL-3.0 licensed. Swell is AGPL-3.0 to stay consistent with those weights. If you want
 to reuse this code without the AGPL obligations, replace the model with one whose license
 permits it.
+
+It also bundles `Resources/bondi-lineup.jpg`, a photograph of a crowded Bondi
+lineup used only as the detector's positive control (see
+[`docs/tuning-guide.md`](docs/tuning-guide.md)). It is *"Surfers Bondi Beach"*
+by [Tony Hisgett](https://www.flickr.com/photos/hisgett/), licensed
+[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Surfers_Bondi_Beach_(30926927634).jpg)
+and resized for the bundle. The credit is also shown in the app, in the cam
+viewer's self-test screen.

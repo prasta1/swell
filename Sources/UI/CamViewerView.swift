@@ -44,17 +44,34 @@ struct CamViewerView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(model.viewableSpots, selection: $model.selectedSpotID) { spot in
-                Label(spot.name, systemImage: icon(for: spot))
-                    .padding(.vertical, 3)
+            List(selection: $model.selectedSpotID) {
+                Section {
+                    ForEach(model.viewableSpots) { spot in
+                        Label(spot.name, systemImage: icon(for: spot))
+                            .tag(spot.id)
+                            .padding(.vertical, 3)
+                    }
+                }
+                // The self-test is not a spot, so it sits apart from the cam list
+                // instead of among the Santa Cruz rows.
+                if DetectorSelfCheck.referenceURL != nil {
+                    Section("Diagnostics") {
+                        Label(DetectorSelfCheck.rowName, systemImage: "checklist")
+                            .tag(DetectorSelfCheck.selectionID)
+                            .padding(.vertical, 3)
+                    }
+                }
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 300)
+            .navigationSplitViewColumnWidth(min: 190, ideal: 240, max: 320)
         } detail: {
             if let spot = selectedSpot {
                 CamFeedView(spot: spot, mode: mode, detector: model.detector,
                             onSaveRegion: { model.saveWaterRegion($0, forSpotID: spot.id) })
                     .id(spot.id)   // tear down/rebuild the player or analysis on spot change
                     .navigationTitle(spot.name)
+            } else if model.selectedSpotID == DetectorSelfCheck.selectionID {
+                DetectorSelfTestView(detector: model.detector)
+                    .navigationTitle(DetectorSelfCheck.rowName)
             } else {
                 ContentUnavailableView("Select a cam", systemImage: "video")
             }
@@ -379,6 +396,113 @@ private struct DetectionOverlayView: View {
             detection = result
         } catch {
             errorMessage = "Couldn't grab a frame from this cam to analyze."
+        }
+    }
+}
+
+/// Runs the bundled positive control: the detector against a reference frame of a
+/// packed lineup. A zero on the Santa Cruz cams is only believable once this passes,
+/// because those cams show water people 6–17 px tall and the model's floor is ~22 px.
+/// Nothing here is sampled or stored — it is not a spot.
+private struct DetectorSelfTestView: View {
+    let detector: SurferDetector
+
+    @State private var outcome: DetectorSelfCheck.Outcome?
+    @State private var image: CGImage?
+    @State private var isRunning = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Group {
+                if let image {
+                    annotatedFrame(image)
+                } else if let errorMessage {
+                    ContentUnavailableView("Self-test failed", systemImage: "exclamationmark.triangle",
+                                           description: Text(errorMessage))
+                } else {
+                    ProgressView("Running the detector on the reference frame…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            statusBar
+        }
+        .task { await run() }
+    }
+
+    /// The reference still with the crowd boxes and the empty-strip polygon drawn on
+    /// top, so both passes of the check are visible at once.
+    private func annotatedFrame(_ image: CGImage) -> some View {
+        GeometryReader { geo in
+            let fit = fittedRect(imageWidth: image.width, imageHeight: image.height, container: geo.size)
+            ZStack(alignment: .topLeading) {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .frame(width: fit.width, height: fit.height)
+                WaterRegionShape(points: DetectorSelfCheck.emptyRegion.points)
+                    .stroke(Color.blue.opacity(0.9), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: fit.width, height: fit.height)
+                ForEach(Array((outcome?.crowd.boxes ?? []).enumerated()), id: \.offset) { _, box in
+                    Rectangle()
+                        .stroke(Color.green, lineWidth: 2)
+                        .frame(width: box.width * fit.width, height: box.height * fit.height)
+                        .offset(x: box.minX * fit.width, y: box.minY * fit.height)
+                }
+            }
+            .frame(width: fit.width, height: fit.height)
+            .offset(x: fit.minX, y: fit.minY)
+        }
+    }
+
+    private var statusBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if isRunning || outcome == nil {
+                    ProgressView().controlSize(.small)
+                    Text("Analyzing…").foregroundStyle(.secondary)
+                } else if let outcome {
+                    let crowd = outcome.crowd.count ?? 0
+                    let empty = outcome.empty.count ?? 0
+                    Image(systemName: outcome.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(outcome.passed ? Color.green : Color.red)
+                    Text(outcome.passed ? "Detector works" : "Detector failed")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("· crowd \(crowd) surfers, avg conf \(String(format: "%.2f", outcome.crowd.confidence))")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("· empty strip \(empty)")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { Task { await run() } } label: {
+                    Label("Re-run", systemImage: "arrow.clockwise")
+                }
+                .disabled(isRunning)
+            }
+            Text(DetectorSelfCheck.referenceCredit)
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    @MainActor private func run() async {
+        isRunning = true
+        errorMessage = nil
+        defer { isRunning = false }
+        let detector = self.detector
+        do {
+            // Tiled detection is several inferences; keep it off the main actor.
+            let result = try await Task.detached(priority: .userInitiated) {
+                try DetectorSelfCheck.run(on: detector)
+            }.value
+            image = try DetectorSelfCheck.referenceFrame()
+            outcome = result
+        } catch {
+            errorMessage = "\(error)"
         }
     }
 }
